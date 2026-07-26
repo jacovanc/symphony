@@ -452,6 +452,11 @@ Fields:
   - Default: `20`
   - Limits the number of coding-agent turns within one worker session.
   - Invalid values fail configuration validation.
+- `max_retry_attempts` (positive integer)
+  - Default: `6`
+  - Stops scheduling an issue after this many consecutive continuation or failure retries and
+    exposes it as internally blocked until its tracker state changes or Symphony restarts.
+  - Invalid values fail configuration validation.
 - `max_retry_backoff_ms` (integer)
   - Default: `300000` (5 minutes)
   - Changes SHOULD be re-applied at runtime and affect future retry scheduling.
@@ -622,6 +627,7 @@ not require recognizing or validating extension fields unless that extension is 
 - `hooks.timeout_ms`: integer, default `60000`
 - `agent.max_concurrent_agents`: integer, default `10`
 - `agent.max_turns`: integer, default `20`
+- `agent.max_retry_attempts`: integer, default `6`
 - `agent.max_retry_backoff_ms`: integer, default `300000` (5m)
 - `agent.max_concurrent_agents_by_state`: map of positive integers, default `{}`
 - `codex.command`: shell command string, default `codex app-server`
@@ -802,6 +808,9 @@ Backoff formula:
 
 Retry handling behavior:
 
+0. If the attempt exceeds `agent.max_retry_attempts`, cancel the retry, retain the issue claim,
+   expose the issue as internally blocked, and require an operator-controlled tracker change or
+   Symphony restart before another attempt.
 1. Refresh the specific issue with `fetch_issues_by_ids([issue_id])`.
 2. If not found, release claim.
 3. If found in a terminal state, clean its workspace and release claim.
