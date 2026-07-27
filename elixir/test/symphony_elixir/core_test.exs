@@ -953,6 +953,46 @@ defmodule SymphonyElixir.CoreTest do
     refute Map.has_key?(updated_state.retry_attempts, issue_id)
   end
 
+  test "retry waiting for an orchestrator slot preserves the failure attempt" do
+    write_workflow_file!(Workflow.workflow_file_path(), max_concurrent_agents: 1)
+
+    issue_id = "retry-waiting-for-slot"
+
+    state = %Orchestrator.State{
+      running: %{
+        "other-issue" => %{
+          pid: self(),
+          worker_host: nil
+        }
+      },
+      claimed: MapSet.new([issue_id]),
+      retry_attempts: %{}
+    }
+
+    issue = %Issue{
+      id: issue_id,
+      identifier: "MT-RETRY-WAIT",
+      title: "Retry waits behind active work",
+      state: "In Progress",
+      dispatchable: true,
+      labels: []
+    }
+
+    updated_state =
+      Orchestrator.handle_retry_issue_lookup_for_test(issue, state, issue_id, 3, %{
+        identifier: issue.identifier,
+        error: "agent exited"
+      })
+
+    assert %{
+             attempt: 3,
+             error: "no available orchestrator slots",
+             timer_ref: timer_ref
+           } = updated_state.retry_attempts[issue_id]
+
+    Process.cancel_timer(timer_ref)
+  end
+
   test "retry releases its claim when dispatch revalidation no longer finds the issue" do
     test_root =
       Path.join(
