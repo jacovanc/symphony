@@ -405,8 +405,7 @@ defmodule SymphonyElixir.Codex.AppServer do
 
     case Jason.decode(payload_string) do
       {:ok, %{"method" => "turn/completed"} = payload} ->
-        emit_turn_event(on_message, :turn_completed, payload, payload_string, port, payload)
-        {:ok, :turn_completed}
+        handle_turn_completion(port, on_message, payload, payload_string)
 
       {:ok, %{"method" => "turn/failed", "params" => _} = payload} ->
         emit_turn_event(
@@ -489,6 +488,25 @@ defmodule SymphonyElixir.Codex.AppServer do
       metadata_from_message(port, payload)
     )
   end
+
+  defp handle_turn_completion(port, on_message, payload, payload_string) do
+    case failed_turn_completion(payload) do
+      nil ->
+        emit_turn_event(on_message, :turn_completed, payload, payload_string, port, payload)
+        {:ok, :turn_completed}
+
+      details ->
+        emit_turn_event(on_message, :turn_failed, payload, payload_string, port, details)
+        {:error, {:turn_failed, details}}
+    end
+  end
+
+  defp failed_turn_completion(%{"params" => %{"turn" => %{"status" => status} = turn}})
+       when status in ["failed", "interrupted"] do
+    turn
+  end
+
+  defp failed_turn_completion(_payload), do: nil
 
   defp handle_turn_method(
          port,

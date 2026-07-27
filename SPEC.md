@@ -1026,7 +1026,8 @@ the active turn terminates.
 
 Completion conditions:
 
-- Targeted-protocol turn completion signal -> success
+- Targeted-protocol turn completion signal with a completed status -> success
+- Targeted-protocol turn completion signal carrying a failed or interrupted status -> failure
 - Targeted-protocol turn failure signal -> failure
 - Targeted-protocol turn cancellation signal -> failure
 - turn stream silence timeout (`turn_timeout_ms`) -> failure

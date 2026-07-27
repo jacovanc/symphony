@@ -166,6 +166,8 @@ Notes:
   by the Codex turn sandbox.
 - `agent.max_turns` caps how many back-to-back Codex turns Symphony will run in a single agent
   invocation when a turn completes normally but the issue is still in an active state. Default: `20`.
+- A `turn/completed` notification whose embedded turn status is `failed` or `interrupted` is treated
+  as an agent failure and enters normal retry/backoff handling instead of consuming continuation turns.
 - `agent.max_retry_attempts` blocks an issue inside the running orchestrator after repeated agent,
   tracker, or capacity failures instead of retrying forever. Changing the tracker state or
   restarting Symphony allows an operator-controlled retry. Default: `6`.

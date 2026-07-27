@@ -165,6 +165,66 @@ defmodule SymphonyElixir.AppServerTest do
     end
   end
 
+  test "app server treats a failed turn/completed payload as a turn failure" do
+    test_root =
+      Path.join(
+        System.tmp_dir!(),
+        "symphony-elixir-app-server-failed-completion-#{System.unique_integer([:positive])}"
+      )
+
+    try do
+      workspace_root = Path.join(test_root, "workspaces")
+      workspace = Path.join(workspace_root, "MT-FAILED")
+      codex_binary = Path.join(test_root, "fake-codex")
+      File.mkdir_p!(workspace)
+
+      File.write!(codex_binary, """
+      #!/bin/sh
+      count=0
+      while IFS= read -r _line; do
+        count=$((count + 1))
+        case "$count" in
+          1) printf '%s\n' '{"id":1,"result":{}}' ;;
+          2) ;;
+          3) printf '%s\n' '{"id":2,"result":{"thread":{"id":"thread-failed"}}}' ;;
+          4)
+            printf '%s\n' '{"id":3,"result":{"turn":{"id":"turn-failed"}}}'
+            printf '%s\n' '{"method":"turn/completed","params":{"threadId":"thread-failed","turn":{"id":"turn-failed","items":[],"status":"failed","error":{"message":"workspace credits depleted","codexErrorInfo":"usageLimitExceeded"}}}}'
+            exit 0
+            ;;
+          *) exit 0 ;;
+        esac
+      done
+      """)
+
+      File.chmod!(codex_binary, 0o755)
+
+      write_workflow_file!(Workflow.workflow_file_path(),
+        workspace_root: workspace_root,
+        codex_command: "#{codex_binary} app-server"
+      )
+
+      issue = %Issue{
+        id: "issue-failed-completion",
+        identifier: "MT-FAILED",
+        title: "Failed completion",
+        description: "Propagate an embedded turn failure",
+        state: "In Progress",
+        url: "https://example.org/issues/MT-FAILED",
+        labels: ["backend"]
+      }
+
+      assert {:error,
+              {:turn_failed,
+               %{
+                 "status" => "failed",
+                 "error" => %{"codexErrorInfo" => "usageLimitExceeded"}
+               }}} = AppServer.run(workspace, "fail the turn", issue)
+    after
+      File.rm_rf(test_root)
+    end
+  end
+
   test "app server passes explicit turn sandbox policies through unchanged" do
     test_root =
       Path.join(
