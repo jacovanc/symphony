@@ -32,8 +32,9 @@ Symphony stops the active agent for that issue and cleans up matching workspaces
 
 If Codex reports that operator input, approval, or MCP elicitation is required, Symphony keeps the
 issue claimed and exposes it as blocked in the runtime state, JSON API, and dashboard. Blocked
-entries are in memory only; restarting the orchestrator clears that blocked map, so any still-active
-tracker issue can become a dispatch candidate again after restart.
+entries are persisted when `--logs-root` is configured, so restarting the orchestrator does not
+silently make still-active tracker issues dispatchable again. Use the blocked session's **Restart**
+button to queue a fresh attempt for that issue.
 
 ## How to use it
 
@@ -302,6 +303,8 @@ The observability UI now runs on a minimal Phoenix stack:
 - Bandit as the HTTP server
 - Phoenix dependency static assets for the LiveView client bootstrap
 - Tracker issue identifiers link to the tracker-provided URL when it uses `http` or `https`
+- Blocked sessions have a confirmation-protected **Restart** button that queues only the selected
+  issue with a fresh retry budget
 
 ## Project Layout
 

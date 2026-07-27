@@ -7,10 +7,11 @@ defmodule SymphonyElixir.Orchestrator do
   require Logger
   import Bitwise, only: [<<<: 2]
 
-  alias SymphonyElixir.{AgentRunner, Config, StatusDashboard, Tracker, Workspace}
+  alias SymphonyElixir.{AgentRunner, BlockedIssueStore, Config, StatusDashboard, Tracker, Workspace}
   alias SymphonyElixir.Tracker.Issue
 
   @continuation_retry_delay_ms 1_000
+  @manual_restart_delay_ms 1_000
   @failure_retry_base_ms 10_000
   # Slightly above the dashboard render interval so "checking now…" can render.
   @poll_transition_render_delay_ms 20
@@ -57,6 +58,8 @@ defmodule SymphonyElixir.Orchestrator do
       {:ok, config} ->
         now_ms = System.monotonic_time(:millisecond)
 
+        blocked = BlockedIssueStore.load()
+
         state = %State{
           poll_interval_ms: config.polling.interval_ms,
           max_concurrent_agents: config.agent.max_concurrent_agents,
@@ -65,6 +68,8 @@ defmodule SymphonyElixir.Orchestrator do
           tick_timer_ref: nil,
           tick_token: nil,
           task_supervisor: Keyword.get(opts, :task_supervisor, SymphonyElixir.TaskSupervisor),
+          blocked: blocked,
+          claimed: blocked |> Map.keys() |> MapSet.new(),
           codex_totals: @empty_codex_totals,
           codex_rate_limits: nil
         }
@@ -769,13 +774,15 @@ defmodule SymphonyElixir.Orchestrator do
       last_codex_timestamp: Map.get(running_entry, :last_codex_timestamp)
     }
 
-    %{
+    state = %{
       state
       | running: Map.delete(state.running, issue_id),
         retry_attempts: Map.delete(state.retry_attempts, issue_id),
         claimed: MapSet.put(state.claimed, issue_id),
         blocked: Map.put(state.blocked, issue_id, blocked_entry)
     }
+
+    persist_blocked_state(state)
   end
 
   defp choose_issues(issues, state) do
@@ -1113,12 +1120,14 @@ defmodule SymphonyElixir.Orchestrator do
       last_codex_timestamp: nil
     }
 
-    %{
+    state = %{
       state
       | retry_attempts: Map.delete(state.retry_attempts, issue_id),
         claimed: MapSet.put(state.claimed, issue_id),
         blocked: Map.put(state.blocked, issue_id, blocked_entry)
     }
+
+    persist_blocked_state(state)
   end
 
   defp pop_retry_attempt_state(%State{} = state, issue_id, retry_token) when is_reference(retry_token) do
@@ -1270,19 +1279,26 @@ defmodule SymphonyElixir.Orchestrator do
   end
 
   defp release_issue_claim(%State{} = state, issue_id) do
-    %{
+    state = %{
       state
       | claimed: MapSet.delete(state.claimed, issue_id),
         blocked: Map.delete(state.blocked, issue_id),
         retry_attempts: Map.delete(state.retry_attempts, issue_id)
     }
+
+    persist_blocked_state(state)
+  end
+
+  defp persist_blocked_state(%State{} = state) do
+    :ok = BlockedIssueStore.save(state.blocked)
+    state
   end
 
   defp retry_delay(attempt, metadata) when is_integer(attempt) and attempt > 0 and is_map(metadata) do
-    if metadata[:delay_type] == :continuation and attempt == 1 do
-      @continuation_retry_delay_ms
-    else
-      failure_retry_delay(attempt)
+    case {metadata[:delay_type], attempt} do
+      {:continuation, 1} -> @continuation_retry_delay_ms
+      {:manual_restart, 1} -> @manual_restart_delay_ms
+      _ -> failure_retry_delay(attempt)
     end
   end
 
@@ -1437,6 +1453,25 @@ defmodule SymphonyElixir.Orchestrator do
     end
   end
 
+  @spec restart_blocked_issue(String.t()) :: :ok | {:error, :not_blocked | :unavailable}
+  def restart_blocked_issue(issue_id) when is_binary(issue_id) do
+    restart_blocked_issue(__MODULE__, issue_id)
+  end
+
+  @spec restart_blocked_issue(GenServer.server(), String.t()) ::
+          :ok | {:error, :not_blocked | :unavailable}
+  def restart_blocked_issue(server, issue_id) when is_binary(issue_id) do
+    if Process.whereis(server) do
+      try do
+        GenServer.call(server, {:restart_blocked_issue, issue_id})
+      catch
+        :exit, _ -> {:error, :unavailable}
+      end
+    else
+      {:error, :unavailable}
+    end
+  end
+
   @spec snapshot() :: map() | :timeout | :unavailable
   def snapshot, do: snapshot(__MODULE__, 15_000)
 
@@ -1546,6 +1581,34 @@ defmodule SymphonyElixir.Orchestrator do
        requested_at: DateTime.utc_now(),
        operations: ["poll", "reconcile"]
      }, state}
+  end
+
+  def handle_call({:restart_blocked_issue, issue_id}, _from, state) do
+    case Map.pop(state.blocked, issue_id) do
+      {nil, _blocked} ->
+        {:reply, {:error, :not_blocked}, state}
+
+      {blocked_entry, blocked} ->
+        identifier = Map.get(blocked_entry, :identifier) || issue_id
+
+        Logger.info("Operator requested restart for blocked issue_id=#{issue_id} issue_identifier=#{identifier}")
+
+        state =
+          state
+          |> Map.put(:blocked, blocked)
+          |> persist_blocked_state()
+          |> schedule_issue_retry(issue_id, 1, %{
+            identifier: identifier,
+            issue_url: blocked_issue_url(blocked_entry),
+            error: Map.get(blocked_entry, :error),
+            delay_type: :manual_restart,
+            worker_host: Map.get(blocked_entry, :worker_host),
+            workspace_path: Map.get(blocked_entry, :workspace_path)
+          })
+
+        notify_dashboard()
+        {:reply, :ok, state}
+    end
   end
 
   defp blocked_issue_state(%{issue: %Issue{state: state}}), do: state

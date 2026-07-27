@@ -151,6 +151,13 @@ defmodule SymphonyElixir.CLI do
 
   defp set_logs_root(logs_root) do
     Application.put_env(:symphony_elixir, :log_file, LogFile.default_log_file(logs_root))
+
+    Application.put_env(
+      :symphony_elixir,
+      :blocked_issue_state_file,
+      Path.join(logs_root, "blocked_issues.json")
+    )
+
     :ok
   end
 

@@ -454,6 +454,9 @@ defmodule SymphonyElixir.ExtensionsTest do
     assert html =~ "/vendor/phoenix_html/phoenix_html.js"
     assert html =~ "/vendor/phoenix/phoenix.js"
     assert html =~ "/vendor/phoenix_live_view/phoenix_live_view.js"
+    assert html =~ ~s(phx-click="restart_blocked")
+    assert html =~ ~s(phx-value-issue-id="issue-blocked")
+    assert html =~ "Restart"
     refute html =~ "/assets/app.js"
     refute html =~ "<style>"
 
@@ -513,6 +516,7 @@ defmodule SymphonyElixir.ExtensionsTest do
     assert html =~ "Live"
     assert html =~ "Offline"
     assert html =~ "Copy ID"
+    assert html =~ "Restart"
     assert html =~ "Codex update"
     refute html =~ "data-runtime-clock="
     refute html =~ "setInterval(refreshRuntimeClocks"

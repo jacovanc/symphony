@@ -5,6 +5,7 @@ defmodule SymphonyElixirWeb.DashboardLive do
 
   use Phoenix.LiveView, layout: {SymphonyElixirWeb.Layouts, :app}
 
+  alias SymphonyElixir.Orchestrator
   alias SymphonyElixirWeb.{Endpoint, ObservabilityPubSub, Presenter}
   @runtime_tick_ms 1_000
 
@@ -35,6 +36,28 @@ defmodule SymphonyElixirWeb.DashboardLive do
      socket
      |> assign(:payload, load_payload())
      |> assign(:now, DateTime.utc_now())}
+  end
+
+  @impl true
+  def handle_event("restart_blocked", %{"issue-id" => issue_id}, socket) do
+    case Orchestrator.restart_blocked_issue(orchestrator(), issue_id) do
+      :ok ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Restart queued for #{issue_identifier(socket, issue_id)}.")
+         |> assign(:payload, load_payload())
+         |> assign(:now, DateTime.utc_now())}
+
+      {:error, :not_blocked} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "That issue is no longer blocked.")
+         |> assign(:payload, load_payload())
+         |> assign(:now, DateTime.utc_now())}
+
+      {:error, :unavailable} ->
+        {:noreply, put_flash(socket, :error, "The orchestrator is unavailable.")}
+    end
   end
 
   @impl true
@@ -233,6 +256,7 @@ defmodule SymphonyElixirWeb.DashboardLive do
                     <th>Blocked at</th>
                     <th>Last update</th>
                     <th>Error</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -279,6 +303,17 @@ defmodule SymphonyElixirWeb.DashboardLive do
                       </div>
                     </td>
                     <td><%= entry.error || "n/a" %></td>
+                    <td>
+                      <button
+                        type="button"
+                        class="secondary"
+                        phx-click="restart_blocked"
+                        phx-value-issue-id={entry.issue_id}
+                        data-confirm={"Restart #{entry.issue_identifier}? This queues a fresh agent attempt."}
+                      >
+                        Restart
+                      </button>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -331,6 +366,13 @@ defmodule SymphonyElixirWeb.DashboardLive do
 
   defp load_payload do
     Presenter.state_payload(orchestrator(), snapshot_timeout_ms())
+  end
+
+  defp issue_identifier(socket, issue_id) do
+    socket.assigns.payload.blocked
+    |> Enum.find_value(issue_id, fn entry ->
+      if entry.issue_id == issue_id, do: entry.issue_identifier
+    end)
   end
 
   defp orchestrator do

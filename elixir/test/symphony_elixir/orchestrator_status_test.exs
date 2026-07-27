@@ -1234,6 +1234,71 @@ defmodule SymphonyElixir.OrchestratorStatusTest do
            } = state.blocked[issue_id]
   end
 
+  test "operator can manually restart one blocked issue with a fresh retry budget" do
+    write_workflow_file!(Workflow.workflow_file_path(),
+      tracker_kind: "memory",
+      max_retry_attempts: 3
+    )
+
+    issue_id = "issue-manual-restart"
+    state_path = Path.join(Path.dirname(Workflow.workflow_file_path()), "blocked_issues.json")
+    Application.put_env(:symphony_elixir, :blocked_issue_state_file, state_path)
+
+    blocked_entry = %{
+      issue_id: issue_id,
+      identifier: "MT-MANUAL",
+      issue_url: "https://example.org/issues/MT-MANUAL",
+      workspace_path: "/workspaces/MT-MANUAL",
+      worker_host: nil,
+      error: "retry limit reached after 3 attempts: usage limit",
+      blocked_at: DateTime.utc_now()
+    }
+
+    issue = %Issue{
+      id: issue_id,
+      identifier: "MT-MANUAL",
+      state: "In Progress",
+      url: "https://example.org/issues/MT-MANUAL",
+      dispatchable: true
+    }
+
+    Application.put_env(:symphony_elixir, :memory_tracker_issues, [issue])
+    :ok = SymphonyElixir.BlockedIssueStore.save(%{issue_id => blocked_entry})
+
+    orchestrator_name = Module.concat(__MODULE__, :ManualRestartOrchestrator)
+    {:ok, pid} = Orchestrator.start_link(name: orchestrator_name)
+
+    on_exit(fn ->
+      Application.delete_env(:symphony_elixir, :blocked_issue_state_file)
+
+      if Process.alive?(pid) do
+        Process.exit(pid, :normal)
+      end
+    end)
+
+    initial_state = :sys.get_state(pid)
+    assert %{identifier: "MT-MANUAL"} = initial_state.blocked[issue_id]
+    assert MapSet.member?(initial_state.claimed, issue_id)
+
+    assert :ok = Orchestrator.restart_blocked_issue(orchestrator_name, issue_id)
+
+    state = :sys.get_state(pid)
+    refute Map.has_key?(state.blocked, issue_id)
+    assert MapSet.member?(state.claimed, issue_id)
+
+    assert %{
+             attempt: 1,
+             identifier: "MT-MANUAL",
+             workspace_path: "/workspaces/MT-MANUAL",
+             error: "retry limit reached after 3 attempts: usage limit"
+           } = state.retry_attempts[issue_id]
+
+    assert {:error, :not_blocked} =
+             Orchestrator.restart_blocked_issue(orchestrator_name, issue_id)
+
+    assert SymphonyElixir.BlockedIssueStore.load() == %{}
+  end
+
   test "status dashboard renders offline marker to terminal" do
     rendered =
       ExUnit.CaptureIO.capture_io(fn ->
